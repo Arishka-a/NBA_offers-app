@@ -1,6 +1,6 @@
 # NBA Offers Manager
 
-Веб-приложение для управления офферами системы NBA (Next Best Action).
+Веб-приложение для управления офферами системы NBA.
 
 ## Быстрый старт
 
@@ -99,58 +99,4 @@ nba-offers-app/
 - **editor** — создание и редактирование записей
 - **viewer** — только просмотр данных
 
-## API
 
-Все запросы требуют заголовок `Authorization: Bearer <token>`.
-
-### Авторизация
-- `POST /api/auth/login` — вход
-- `POST /api/auth/register` — регистрация (admin)
-- `GET /api/auth/me` — текущий пользователь
-
-### Офферы
-- `GET /api/offers?page=1&limit=50&search=...&product=ROUTER`
-- `GET /api/offers/:id`
-- `POST /api/offers`
-- `PUT /api/offers/:id`
-- `DELETE /api/offers/:id`
-
-### Остальные таблицы (единый CRUD)
-`GET|POST /api/{table}`, `GET|PUT|DELETE /api/{table}/:id`
-
-Доступные endpoint: `hardware`, `avp-rules`, `vas-data`, `vas-offers`, `vas-list`, `multioffers`, `restrictions`, `product-offer`, `product-channel`, `contact-policy`, `packet-changes`, `offers-external`
-
-### Лог изменений
-- `GET /api/audit?table_name=offers&action=UPDATE&username=admin&date_from=...&date_to=...`
-
-### Дашборд
-- `GET /api/stats`
-
-## Разработка (без Docker)
-
-```bash
-# БД
-docker-compose up -d db
-
-# Backend
-cd backend
-cp .env.example .env
-npm install
-npm run dev
-
-# Frontend
-cd frontend
-npm install
-npm run dev
-```
-
-## Обновление данных из Excel
-
-```bash
-cd db
-python3 generate_seed.py /path/to/NBA_offers.xlsx
-# Результат: 02_seed.sql
-# Для применения: пересоздать контейнер БД
-docker-compose down -v
-docker-compose up -d --build
-```
