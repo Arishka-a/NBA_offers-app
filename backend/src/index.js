@@ -8,6 +8,7 @@ const offersRoutes = require('./routes/offers');
 const auditRoutes = require('./routes/audit');
 const statsRoutes = require('./routes/stats');
 const lookupsRoutes = require('./routes/lookups');
+const oracleRoutes = require('./routes/oracle');
 const createCrudRouter = require('./routes/crud');
 
 const app = express();
@@ -32,6 +33,7 @@ app.use('/api/offers', offersRoutes);
 app.use('/api/audit', auditRoutes);
 app.use('/api/stats', statsRoutes);
 app.use('/api/lookups', lookupsRoutes);
+app.use('/api/oracle', oracleRoutes);
 
 // CRUD routes for reference tables
 app.use('/api/hardware', createCrudRouter('hardware', {

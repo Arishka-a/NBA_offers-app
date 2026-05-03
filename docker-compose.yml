@@ -18,6 +18,25 @@ services:
       timeout: 5s
       retries: 5
 
+  oracle_mock_db:
+    image: postgres:16-alpine
+    container_name: nba_oracle_mock
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nba_oracle_mock
+      POSTGRES_USER: oracle_mock
+      POSTGRES_PASSWORD: oracle_mock_pass
+    ports:
+      - "5433:5432"
+    volumes:
+      - oracle_mock_data:/var/lib/postgresql/data
+      - ./db/oracle-mock-init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oracle_mock -d nba_oracle_mock"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   backend:
     build:
       context: ./backend
@@ -26,6 +45,7 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://nba_admin:nba_secure_pass_2024@db:5432/nba_offers
+      ORACLE_DATABASE_URL: postgresql://oracle_mock:oracle_mock_pass@oracle_mock_db:5432/nba_oracle_mock
       JWT_SECRET: nba_jwt_secret_change_me_in_production
       PORT: 3001
       NODE_ENV: production
@@ -33,6 +53,8 @@ services:
       - "3001:3001"
     depends_on:
       db:
+        condition: service_healthy
+      oracle_mock_db:
         condition: service_healthy
     volumes:
       - ./uploads:/app/uploads
@@ -50,3 +72,4 @@ services:
 
 volumes:
   postgres_data:
+  oracle_mock_data:

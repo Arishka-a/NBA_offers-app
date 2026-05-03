@@ -2,8 +2,76 @@ const express = require('express');
 const pool = require('../config/db');
 const { authMiddleware, roleMiddleware } = require('../middleware/auth');
 const { logChange, getChangedFields } = require('../services/audit');
+const { buildFiltersWhere } = require('../utils/filters');
 
 const router = express.Router();
+
+// Whitelist of filterable fields for offers (key -> SQL column or virtual handler).
+const ALLOWED_FILTER_FIELDS = {
+  economic_id:                    { col: 'o.economic_id' },
+  product_id:                     { col: 'o.product_id' },
+  offer_name:                     { col: 'o.offer_name' },
+  economic_offer:                 { col: 'o.economic_offer' },
+  hardware_internet_id:           { col: 'o.hardware_internet_id' },
+  hardware_internet_ownership_id: { col: 'o.hardware_internet_ownership_id' },
+  hardware_tv_id:                 { col: 'o.hardware_tv_id' },
+  hardware_tv_ownership_id:       { col: 'o.hardware_tv_ownership_id' },
+  adv_action:                     { col: 'o.adv_action' },
+  internet_tv_discount_abs:       { col: 'o.internet_tv_discount_abs' },
+  internet_tv_discount_pct:       { col: 'o.internet_tv_discount_pct' },
+  internet_tv_discount_period:    { col: 'o.internet_tv_discount_period' },
+  hardware_internet_discount_pct: { col: 'o.hardware_internet_discount_pct' },
+  hardware_tv_discount_pct:       { col: 'o.hardware_tv_discount_pct' },
+  vas_names:                      { col: 'o.vas_names' },
+  segment_name:                   { col: 'o.segment_name' },
+  is_active:                      { col: 'o.is_active' },
+  product_code:                   { col: 'p.code' },
+
+  // Virtual fields backed by offer_channel_status:
+  _has_active_channel: {
+    virtual: (op) => {
+      const exists = `EXISTS (SELECT 1 FROM offer_channel_status s WHERE s.offer_id = o.id AND s.is_active = TRUE)`;
+      if (op === 'is_true')  return { sql: exists };
+      if (op === 'is_false') return { sql: `NOT ${exists}` };
+      return { sql: '' };
+    },
+  },
+  _active_in_channel: {
+    virtual: (op, value, p) => {
+      if (!value) return { sql: '' };
+      const inner = `EXISTS (SELECT 1 FROM offer_channel_status s WHERE s.offer_id = o.id AND s.channel_code = $${p.add(value)} AND s.is_active = TRUE)`;
+      if (op === 'eq')  return { sql: inner };
+      if (op === 'neq') return { sql: `NOT ${inner}` };
+      return { sql: '' };
+    },
+  },
+};
+
+// GET /api/offers/_distinct?field=offer_name - distinct values for a column (autocomplete)
+router.get('/_distinct', authMiddleware, async (req, res) => {
+  try {
+    const field = req.query.field;
+    const meta = ALLOWED_FILTER_FIELDS[field];
+    if (!meta || !meta.col) {
+      return res.status(400).json({ error: 'Неизвестное поле' });
+    }
+    const col = meta.col;
+    const limit = Math.min(500, Math.max(1, parseInt(req.query.limit) || 200));
+    const result = await pool.query(
+      `SELECT DISTINCT ${col} AS v
+         FROM offers o
+         LEFT JOIN products p ON o.product_id = p.id
+        WHERE ${col} IS NOT NULL AND ${col}::TEXT <> ''
+        ORDER BY ${col}
+        LIMIT $1`,
+      [limit]
+    );
+    res.json({ values: result.rows.map(r => r.v) });
+  } catch (err) {
+    console.error('GET /offers/_distinct error:', err);
+    res.status(500).json({ error: 'Ошибка получения значений', details: err.message });
+  }
+});
 
 // GET /api/offers - list with joined data
 router.get('/', authMiddleware, async (req, res) => {
@@ -15,9 +83,10 @@ router.get('/', authMiddleware, async (req, res) => {
     const product = req.query.product || '';
     const sort = req.query.sort || 'o.economic_id';
     const order = req.query.order === 'desc' ? 'DESC' : 'ASC';
+    const logic = req.query.logic === 'OR' ? 'OR' : 'AND';
 
     const conditions = [];
-    const params = [];
+    let params = [];
 
     if (search) {
       params.push(`%${search}%`);
@@ -26,6 +95,12 @@ router.get('/', authMiddleware, async (req, res) => {
     if (product) {
       params.push(product);
       conditions.push(`p.code = $${params.length}`);
+    }
+
+    const filterResult = buildFiltersWhere(req.query.filters, logic, ALLOWED_FILTER_FIELDS, params);
+    if (filterResult.sql) {
+      conditions.push(filterResult.sql);
+      params = filterResult.params;
     }
 
     const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';

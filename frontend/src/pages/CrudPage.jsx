@@ -1,26 +1,74 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useState, useCallback, useMemo } from 'react'
 import { Table, Button, Input, Space, Modal, Form, message, Typography, Popconfirm, Card, InputNumber, Switch } from 'antd'
 import { PlusOutlined, EditOutlined, DeleteOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons'
 import api from '../api'
+import FilterBuilder, { toBackendFilters } from '../components/FilterBuilder'
+import StickyTable from '../components/StickyTable'
 
 const { Title } = Typography
 
-export default function CrudPage({ title, endpoint, columns: columnDefs }) {
+// Module-level stable references — using `= []` / `= {}` in destructuring
+// would create a fresh array/object on every render, which propagates through
+// the filterFields useMemo and fetchData useCallback into an infinite loop.
+const EMPTY_FIELDS = []
+const EMPTY_LOOKUPS = {}
+
+export default function CrudPage({ title, endpoint, columns: columnDefs, filterLookups = EMPTY_LOOKUPS, extraFilterFields = EMPTY_FIELDS }) {
   const [data, setData] = useState([])
   const [loading, setLoading] = useState(false)
   const [pagination, setPagination] = useState({ current: 1, pageSize: 50, total: 0 })
   const [search, setSearch] = useState('')
+  const [filters, setFilters] = useState([])
+  const [logic, setLogic] = useState('AND')
+  const [metaFields, setMetaFields] = useState([])
   const [modalOpen, setModalOpen] = useState(false)
   const [editRecord, setEditRecord] = useState(null)
   const [form] = Form.useForm()
   const user = JSON.parse(localStorage.getItem('nba_user') || '{}')
   const canEdit = user.role === 'admin' || user.role === 'editor'
 
+  // Load column metadata once per endpoint.
+  useEffect(() => {
+    let cancelled = false
+    api.get(`${endpoint}/_meta`).then(res => {
+      if (!cancelled) setMetaFields(res.data?.fields || [])
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [endpoint])
+
+  // Filter fields: backend column list, enriched with labels/types/lookups from columnDefs.
+  const filterFields = useMemo(() => {
+    const overrides = {}
+    for (const col of columnDefs) {
+      if (!col.dataIndex) continue
+      overrides[col.dataIndex] = {
+        label: col.title || col.dataIndex,
+        type: col.filterType,
+        lookup: col.filterLookup,
+      }
+    }
+    const base = metaFields.map(f => {
+      const o = overrides[f.key] || {}
+      return {
+        key: f.key,
+        label: o.label || f.key,
+        type: o.type || f.type,
+        lookup: o.lookup,
+      }
+    })
+    return [...base, ...extraFilterFields]
+  }, [metaFields, columnDefs, extraFilterFields])
+
   const fetchData = useCallback(async (page = 1) => {
     setLoading(true)
     try {
       const params = { page, limit: 50 }
       if (search) params.search = search
+      const backendFilters = toBackendFilters(filters, filterFields)
+      if (backendFilters.length > 0) {
+        params.filters = JSON.stringify(backendFilters)
+        params.logic = logic
+      }
       const res = await api.get(endpoint, { params })
       setData(res.data.data)
       setPagination({
@@ -33,7 +81,7 @@ export default function CrudPage({ title, endpoint, columns: columnDefs }) {
     } finally {
       setLoading(false)
     }
-  }, [search, endpoint])
+  }, [search, endpoint, filters, logic, filterFields])
 
   useEffect(() => { fetchData() }, [fetchData])
 
@@ -83,7 +131,7 @@ export default function CrudPage({ title, endpoint, columns: columnDefs }) {
     return typeof sample === 'boolean'
   }
 
-  const renderCell = (val, key) => {
+  const renderCell = (val) => {
     if (val === null || val === undefined) return '-'
     if (typeof val === 'boolean') return val ? '✓' : '✗'
     return String(val)
@@ -92,7 +140,7 @@ export default function CrudPage({ title, endpoint, columns: columnDefs }) {
   const tableColumns = [
     ...columnDefs.map(col => ({
       ...col,
-      render: col.render || ((val) => renderCell(val, col.dataIndex)),
+      render: col.render || ((val) => renderCell(val)),
     })),
     ...(canEdit ? [{
       title: '', width: 80, fixed: 'right',
@@ -137,11 +185,12 @@ export default function CrudPage({ title, endpoint, columns: columnDefs }) {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Title level={3} style={{ margin: 0 }}>{title}</Title>
         {canEdit && <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>Добавить</Button>}
       </div>
-      <Card size="small" style={{ marginBottom: 16 }}>
+
+      <Card size="small" style={{ marginBottom: 12 }}>
         <Space>
           <Input placeholder="Поиск..." prefix={<SearchOutlined />} value={search}
             onChange={e => setSearch(e.target.value)} onPressEnter={() => fetchData(1)}
@@ -149,7 +198,20 @@ export default function CrudPage({ title, endpoint, columns: columnDefs }) {
           <Button icon={<ReloadOutlined />} onClick={() => fetchData(1)}>Обновить</Button>
         </Space>
       </Card>
-      <Table dataSource={data} columns={tableColumns} loading={loading} rowKey="id"
+
+      <FilterBuilder
+        fields={filterFields}
+        lookups={filterLookups}
+        loadDistinct={(field) => api.get(`${endpoint}/_distinct`, { params: { field } }).then(r => r.data.values)}
+        value={filters}
+        onChange={setFilters}
+        logic={logic}
+        onLogicChange={setLogic}
+        onApply={() => fetchData(1)}
+        onReset={() => { setFilters([]); setLogic('AND'); setTimeout(() => fetchData(1), 0) }}
+      />
+
+      <StickyTable dataSource={data} columns={tableColumns} loading={loading} rowKey="id"
         pagination={{ ...pagination, showSizeChanger: true, showTotal: t => `Всего: ${t}` }}
         onChange={p => fetchData(p.current)} scroll={{ x: 'max-content' }} size="small" bordered />
 

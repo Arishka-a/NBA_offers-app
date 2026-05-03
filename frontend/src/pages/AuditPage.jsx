@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react'
-import { Table, Input, Select, Space, Tag, Typography, Card, DatePicker, Button, Modal } from 'antd'
+import { Input, Select, Space, Tag, Typography, Card, DatePicker, Button, Modal } from 'antd'
+import StickyTable from '../components/StickyTable'
 import { SearchOutlined, ReloadOutlined, EyeOutlined } from '@ant-design/icons'
 import api from '../api'
 import dayjs from 'dayjs'
@@ -127,7 +128,9 @@ export default function AuditPage() {
 
   return (
     <div>
-      <Title level={3} style={{ marginBottom: 16 }}>Лог изменений</Title>
+      <div className="page-header">
+        <Title level={3} style={{ margin: 0 }}>Лог изменений</Title>
+      </div>
       <Card size="small" style={{ marginBottom: 16 }}>
         <Space wrap>
           <Select placeholder="Таблица" value={filters.table_name || undefined} allowClear
@@ -148,7 +151,7 @@ export default function AuditPage() {
           <Button icon={<ReloadOutlined />} onClick={() => fetchData(1)}>Обновить</Button>
         </Space>
       </Card>
-      <Table dataSource={data} columns={columns} loading={loading} rowKey="id"
+      <StickyTable dataSource={data} columns={columns} loading={loading} rowKey="id"
         pagination={{ ...pagination, showTotal: t => `Всего: ${t}` }}
         onChange={p => fetchData(p.current)} scroll={{ x: 1100 }} size="small" bordered />
 

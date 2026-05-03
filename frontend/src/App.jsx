@@ -5,7 +5,7 @@ import {
   DashboardOutlined, ShoppingOutlined, ToolOutlined, ApiOutlined,
   SafetyOutlined, HistoryOutlined, LogoutOutlined, UserOutlined,
   AppstoreOutlined, BranchesOutlined, StopOutlined, SwapOutlined,
-  TeamOutlined, SettingOutlined,
+  TeamOutlined, SettingOutlined, CloudUploadOutlined,
 } from '@ant-design/icons'
 import LoginPage from './pages/LoginPage'
 import DashboardPage from './pages/DashboardPage'
@@ -13,6 +13,7 @@ import OffersPage from './pages/OffersPage'
 import HardwarePage from './pages/HardwarePage'
 import CrudPage from './pages/CrudPage'
 import AuditPage from './pages/AuditPage'
+import OracleExportPage from './pages/OracleExportPage'
 
 const { Header, Sider, Content } = Layout
 
@@ -54,6 +55,9 @@ function AppLayout() {
       ],
     },
     { key: '/audit', icon: <HistoryOutlined />, label: 'Лог изменений' },
+    ...(user.role === 'admin'
+      ? [{ key: '/oracle-export', icon: <CloudUploadOutlined />, label: 'Экспорт в Oracle' }]
+      : []),
   ]
 
   const userMenu = {
@@ -73,7 +77,7 @@ function AppLayout() {
           items={menuItems} onClick={({ key }) => navigate(key)} />
       </Sider>
       <Layout style={{ marginLeft: collapsed ? 80 : 240, transition: 'margin-left 0.2s' }}>
-        <Header style={{ background: '#fff', padding: '0 24px', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', borderBottom: '1px solid #f0f0f0' }}>
+        <Header className="app-header" style={{ background: '#fff', padding: '0 24px', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', borderBottom: '1px solid #f0f0f0' }}>
           <Dropdown menu={userMenu} placement="bottomRight">
             <Space style={{ cursor: 'pointer' }}>
               <Avatar icon={<UserOutlined />} style={{ background: '#1677ff' }} />
@@ -180,6 +184,7 @@ function AppLayout() {
                 { title: 'Mail', dataIndex: 'actual_mail' },
               ]} />} />
             <Route path="/audit" element={<AuditPage />} />
+            <Route path="/oracle-export" element={<OracleExportPage />} />
           </Routes>
         </Content>
       </Layout>

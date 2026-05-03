@@ -1,7 +1,9 @@
-import React, { useEffect, useState, useCallback } from 'react'
-import { Table, Button, Input, Select, Space, Tag, Modal, Form, InputNumber, message, Typography, Popconfirm, Switch, Tooltip, Card } from 'antd'
+import React, { useEffect, useState, useCallback, useMemo } from 'react'
+import { Table, Button, Input, Space, Tag, Modal, Form, InputNumber, message, Typography, Popconfirm, Switch, Select, Card } from 'antd'
 import { PlusOutlined, EditOutlined, DeleteOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons'
 import api from '../api'
+import FilterBuilder, { toBackendFilters } from '../components/FilterBuilder'
+import StickyTable from '../components/StickyTable'
 
 const { Title } = Typography
 
@@ -13,7 +15,8 @@ export default function OffersPage() {
   const [loading, setLoading] = useState(false)
   const [pagination, setPagination] = useState({ current: 1, pageSize: 50, total: 0 })
   const [search, setSearch] = useState('')
-  const [productFilter, setProductFilter] = useState('')
+  const [filters, setFilters] = useState([])
+  const [logic, setLogic] = useState('AND')
   const [products, setProducts] = useState([])
   const [hardwareList, setHardwareList] = useState([])
   const [ownershipTypes, setOwnershipTypes] = useState([])
@@ -22,12 +25,44 @@ export default function OffersPage() {
   const [form] = Form.useForm()
   const user = JSON.parse(localStorage.getItem('nba_user') || '{}')
 
+  const filterFields = useMemo(() => ([
+    { key: 'economic_id',                   label: 'Economic ID',           type: 'number' },
+    { key: 'product_id',                    label: 'Продукт',               type: 'select', lookup: 'products' },
+    { key: 'offer_name',                    label: 'Название оффера',       type: 'string' },
+    { key: 'economic_offer',                label: 'Economic Offer',        type: 'string' },
+    { key: 'hardware_internet_id',          label: 'Оборуд. интернет',      type: 'select', lookup: 'hardware' },
+    { key: 'hardware_internet_ownership_id',label: 'Тип владения (инт.)',   type: 'select', lookup: 'ownership' },
+    { key: 'hardware_tv_id',                label: 'Оборуд. ТВ',            type: 'select', lookup: 'hardware' },
+    { key: 'hardware_tv_ownership_id',      label: 'Тип владения (ТВ)',     type: 'select', lookup: 'ownership' },
+    { key: 'adv_action',                    label: 'Рекламная акция',       type: 'string' },
+    { key: 'internet_tv_discount_abs',      label: 'Скидка абс.',           type: 'number' },
+    { key: 'internet_tv_discount_pct',      label: 'Скидка %',              type: 'number' },
+    { key: 'internet_tv_discount_period',   label: 'Период скидки (мес.)',  type: 'number' },
+    { key: 'hardware_internet_discount_pct',label: 'Скидка на оборуд. инт. %', type: 'number' },
+    { key: 'hardware_tv_discount_pct',      label: 'Скидка на оборуд. ТВ %',   type: 'number' },
+    { key: 'vas_names',                     label: 'VAS (текст)',           type: 'string' },
+    { key: 'segment_name',                  label: 'Сегмент',               type: 'string' },
+    { key: '_has_active_channel',           label: 'Активен',               type: 'boolean_virtual' },
+    { key: '_active_in_channel',            label: 'Активен в канале',      type: 'channel_select', lookup: 'channels' },
+  ]), [])
+
+  const lookups = useMemo(() => ({
+    products:  products.map(p => ({ value: p.id, label: `${p.code} — ${p.name || ''}` })),
+    hardware:  hardwareList.map(h => ({ value: h.id, label: h.name })),
+    ownership: ownershipTypes.map(o => ({ value: o.id, label: o.name })),
+    channels:  CHANNEL_CODES.map(c => ({ value: c, label: CHANNEL_LABELS[c] })),
+  }), [products, hardwareList, ownershipTypes])
+
   const fetchData = useCallback(async (page = 1, limit = 50) => {
     setLoading(true)
     try {
       const params = { page, limit, sort: 'o.economic_id', order: 'asc' }
       if (search) params.search = search
-      if (productFilter) params.product = productFilter
+      const backendFilters = toBackendFilters(filters, filterFields)
+      if (backendFilters.length > 0) {
+        params.filters = JSON.stringify(backendFilters)
+        params.logic = logic
+      }
       const res = await api.get('/offers', { params })
       setData(res.data.data)
       setPagination({ current: res.data.pagination.page, pageSize: limit, total: res.data.pagination.total })
@@ -36,7 +71,7 @@ export default function OffersPage() {
     } finally {
       setLoading(false)
     }
-  }, [search, productFilter])
+  }, [search, filters, logic, filterFields])
 
   useEffect(() => { fetchData() }, [fetchData])
 
@@ -68,12 +103,12 @@ export default function OffersPage() {
   const handleSave = async () => {
     try {
       const values = await form.validateFields()
-      const channels = {}
+      const channelMap = {}
       CHANNEL_CODES.forEach(c => {
-        channels[c] = values[`ch_${c}`] || false
+        channelMap[c] = values[`ch_${c}`] || false
         delete values[`ch_${c}`]
       })
-      const payload = { ...values, channels }
+      const payload = { ...values, channels: channelMap }
 
       if (editRecord) {
         await api.put(`/offers/${editRecord.id}`, payload)
@@ -144,23 +179,34 @@ export default function OffersPage() {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Title level={3} style={{ margin: 0 }}>Офферы</Title>
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>Добавить</Button>
       </div>
-      <Card size="small" style={{ marginBottom: 16 }}>
-        <Space wrap>
-          <Input placeholder="Поиск..." prefix={<SearchOutlined />} value={search}
+
+      <Card size="small" style={{ marginBottom: 12 }}>
+        <Space>
+          <Input placeholder="Поиск по названию / economic_offer / сегменту"
+            prefix={<SearchOutlined />} value={search}
             onChange={e => setSearch(e.target.value)} onPressEnter={() => fetchData(1)}
-            style={{ width: 250 }} allowClear />
-          <Select placeholder="Продукт" value={productFilter || undefined} onChange={v => setProductFilter(v || '')}
-            allowClear style={{ width: 200 }}>
-            {products.map(p => <Select.Option key={p.code} value={p.code}>{p.code} — {p.name}</Select.Option>)}
-          </Select>
+            style={{ width: 360 }} allowClear />
           <Button icon={<ReloadOutlined />} onClick={() => fetchData(1)}>Обновить</Button>
         </Space>
       </Card>
-      <Table dataSource={data} columns={columns} loading={loading} rowKey="id"
+
+      <FilterBuilder
+        fields={filterFields}
+        lookups={lookups}
+        loadDistinct={(field) => api.get(`/offers/_distinct`, { params: { field } }).then(r => r.data.values)}
+        value={filters}
+        onChange={setFilters}
+        logic={logic}
+        onLogicChange={setLogic}
+        onApply={() => fetchData(1)}
+        onReset={() => { setFilters([]); setLogic('AND'); setTimeout(() => fetchData(1), 0) }}
+      />
+
+      <StickyTable dataSource={data} columns={columns} loading={loading} rowKey="id"
         pagination={{ ...pagination, showSizeChanger: true, showTotal: (t) => `Всего: ${t}` }}
         onChange={handleTableChange} scroll={{ x: 1800 }} size="small" bordered />
 

@@ -2,6 +2,38 @@ const express = require('express');
 const pool = require('../config/db');
 const { authMiddleware, roleMiddleware } = require('../middleware/auth');
 const { logChange, getChangedFields } = require('../services/audit');
+const { buildFiltersWhere } = require('../utils/filters');
+
+// Cache: tableName -> { columns: { colName: { col, dataType, ordinal } }, list: [...] }
+const tableMetaCache = {};
+
+async function getTableMeta(tableName) {
+  if (tableMetaCache[tableName]) return tableMetaCache[tableName];
+  const result = await pool.query(
+    `SELECT column_name, data_type, ordinal_position
+       FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = $1
+      ORDER BY ordinal_position`,
+    [tableName]
+  );
+  const columns = {};
+  const list = [];
+  for (const row of result.rows) {
+    const meta = { col: row.column_name, dataType: row.data_type, ordinal: row.ordinal_position };
+    columns[row.column_name] = meta;
+    list.push({ key: row.column_name, type: pgTypeToFilterType(row.data_type) });
+  }
+  tableMetaCache[tableName] = { columns, list };
+  return tableMetaCache[tableName];
+}
+
+function pgTypeToFilterType(pgType) {
+  if (!pgType) return 'string';
+  const t = pgType.toLowerCase();
+  if (t === 'boolean') return 'boolean';
+  if (t.includes('int') || t === 'numeric' || t === 'real' || t === 'double precision' || t === 'smallint') return 'number';
+  return 'string';
+}
 
 /**
  * Create a CRUD router for a given table
@@ -20,41 +52,89 @@ function createCrudRouter(tableName, opts = {}) {
 
   const selectCols = columns[0] === '*' ? '*' : columns.join(', ');
 
-  // GET / - list with pagination, search, sorting
+  // GET /_meta - list of columns with inferred filter types (used by FilterBuilder UI)
+  router.get('/_meta', authMiddleware, async (req, res) => {
+    try {
+      const meta = await getTableMeta(tableName);
+      res.json({ table: tableName, fields: meta.list });
+    } catch (err) {
+      console.error(`GET ${tableName}/_meta error:`, err);
+      res.status(500).json({ error: 'Ошибка получения метаданных', details: err.message });
+    }
+  });
+
+  // GET /_distinct?field=col - distinct non-empty values for a column (autocomplete suggestions)
+  router.get('/_distinct', authMiddleware, async (req, res) => {
+    try {
+      const meta = await getTableMeta(tableName);
+      const field = req.query.field;
+      if (!field || !meta.columns[field]) {
+        return res.status(400).json({ error: 'Неизвестное поле' });
+      }
+      const limit = Math.min(500, Math.max(1, parseInt(req.query.limit) || 200));
+      const result = await pool.query(
+        `SELECT DISTINCT ${field} AS v FROM ${tableName}
+         WHERE ${field} IS NOT NULL AND ${field}::TEXT <> ''
+         ORDER BY ${field} LIMIT $1`,
+        [limit]
+      );
+      res.json({ values: result.rows.map(r => r.v) });
+    } catch (err) {
+      console.error(`GET ${tableName}/_distinct error:`, err);
+      res.status(500).json({ error: 'Ошибка получения значений', details: err.message });
+    }
+  });
+
+  // GET / - list with pagination, search, sorting, dynamic filters
   router.get('/', authMiddleware, async (req, res) => {
     try {
       const page = Math.max(1, parseInt(req.query.page) || 1);
       const limit = Math.min(200, Math.max(1, parseInt(req.query.limit) || 50));
       const offset = (page - 1) * limit;
-      const sort = req.query.sort || defaultSort;
       const order = req.query.order === 'desc' ? 'DESC' : 'ASC';
       const search = req.query.search || '';
+      const logic = req.query.logic === 'OR' ? 'OR' : 'AND';
 
-      let whereClause = '';
-      const params = [];
+      const meta = await getTableMeta(tableName);
+      const allowedCols = meta.columns;
 
-      // Filters from query params (field=value)
-      const filterKeys = Object.keys(req.query).filter(
-        k => !['page', 'limit', 'sort', 'order', 'search'].includes(k)
-      );
+      // Validate sort column against whitelist; fall back to default.
+      const sortRaw = req.query.sort || defaultSort;
+      const sort = allowedCols[sortRaw] ? sortRaw : (allowedCols[defaultSort] ? defaultSort : 'id');
+
+      let params = [];
       const conditions = [];
 
       if (search && searchColumns.length > 0) {
-        const searchConditions = searchColumns.map((col, i) => {
+        const searchConditions = searchColumns.map((col) => {
           params.push(`%${search}%`);
           return `${col}::TEXT ILIKE $${params.length}`;
         });
         conditions.push(`(${searchConditions.join(' OR ')})`);
       }
 
-      for (const key of filterKeys) {
+      // Build allowed-fields map for filters parser from real table columns.
+      const allowedFields = {};
+      for (const [colName, info] of Object.entries(allowedCols)) {
+        allowedFields[colName] = { col: info.col };
+      }
+
+      const filterResult = buildFiltersWhere(req.query.filters, logic, allowedFields, params);
+      if (filterResult.sql) {
+        conditions.push(filterResult.sql);
+        params = filterResult.params;
+      }
+
+      // Legacy field=value filters (validated against whitelist).
+      const reservedKeys = new Set(['page', 'limit', 'sort', 'order', 'search', 'filters', 'logic']);
+      for (const key of Object.keys(req.query)) {
+        if (reservedKeys.has(key)) continue;
+        if (!allowedCols[key]) continue;
         params.push(req.query[key]);
         conditions.push(`${key} = $${params.length}`);
       }
 
-      if (conditions.length > 0) {
-        whereClause = 'WHERE ' + conditions.join(' AND ');
-      }
+      const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
 
       const countQuery = `SELECT COUNT(*) FROM ${tableName} ${whereClause}`;
       const dataQuery = `SELECT ${selectCols} FROM ${tableName} ${whereClause} ORDER BY ${sort} ${order} LIMIT ${limit} OFFSET ${offset}`;

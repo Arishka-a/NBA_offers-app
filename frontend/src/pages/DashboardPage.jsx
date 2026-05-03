@@ -42,7 +42,9 @@ export default function DashboardPage() {
 
   return (
     <div>
-      <Title level={3} style={{ marginBottom: 24 }}>Дашборд</Title>
+      <div className="page-header">
+        <Title level={3} style={{ margin: 0 }}>Дашборд</Title>
+      </div>
       <Row gutter={[16, 16]}>
         <Col xs={12} sm={6}>
           <Card><Statistic title="Офферы" value={stats.total_offers} prefix={<ShoppingOutlined />} /></Card>
